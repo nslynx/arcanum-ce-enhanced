@@ -392,6 +392,9 @@ void main_loop(void)
         }
 
         tig_ping();
+        object_highlight_mode_set(tig_get_active()
+            && (tig_kb_is_key_pressed(SDL_SCANCODE_LALT)
+                || tig_kb_is_key_pressed(SDL_SCANCODE_RALT)));
         gamelib_ping();
         iso_redraw();
         tig_window_display();
@@ -423,11 +426,6 @@ void main_loop(void)
             }
 
             if (message.type == TIG_MESSAGE_KEYBOARD) {
-                // CE: Toggle highlight mode when Left Alt is pressed.
-                if (message.data.keyboard.scancode == SDL_SCANCODE_LALT) {
-                    object_highlight_mode_set(message.data.keyboard.pressed);
-                }
-
                 if (!message.data.keyboard.pressed) {
                     switch (message.data.keyboard.scancode) {
                     case SDL_SCANCODE_ESCAPE: {
