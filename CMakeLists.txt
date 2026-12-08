@@ -12,6 +12,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED YES)
 # ------------------------------------------------------------------------------
 
 add_subdirectory("third_party/fpattern" EXCLUDE_FROM_ALL)
+add_subdirectory("third_party/imgui" EXCLUDE_FROM_ALL)
 add_subdirectory("third_party/sdl3" EXCLUDE_FROM_ALL)
 add_subdirectory("third_party/sdl3_mixer" EXCLUDE_FROM_ALL)
 add_subdirectory("third_party/zlib" EXCLUDE_FROM_ALL)
@@ -54,6 +55,23 @@ target_include_directories(arcanum-ce PUBLIC
 target_link_libraries(arcanum-ce PUBLIC
     ${TIG_LIBRARY}
 )
+
+if(NOT ANDROID AND NOT IOS)
+    add_executable(arcanum-launcher WIN32 MACOSX_BUNDLE
+        "src/game/enhanced_config.cpp"
+        "src/game/enhanced_config.h"
+        "src/game/highres_config.cpp"
+        "src/game/highres_config.h"
+        "src/launcher/main.cpp"
+    )
+    target_include_directories(arcanum-launcher PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_link_libraries(arcanum-launcher PRIVATE
+        imgui::imgui
+        SDL3::SDL3
+    )
+endif()
 
 # SDL HID on Android requires C++ linker.
 if(ANDROID)
