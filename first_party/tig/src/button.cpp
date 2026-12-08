@@ -877,3 +877,14 @@ void tig_button_set_art(tig_button_handle_t button_handle, tig_art_id_t art_id)
         tig_button_refresh_rect(btn->window_handle, &(btn->rect));
     }
 }
+
+void tig_button_translate(tig_button_handle_t button_handle, int dx, int dy)
+{
+    if (button_handle == TIG_BUTTON_HANDLE_INVALID) {
+        return;
+    }
+
+    TigButton* btn = &(buttons[tig_button_handle_to_index(button_handle)]);
+    btn->rect.x += dx;
+    btn->rect.y += dy;
+}
