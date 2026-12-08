@@ -5,6 +5,7 @@
 #include "game/background.h"
 #include "game/combat.h"
 #include "game/effect.h"
+#include "game/enhanced_config.h"
 #include "game/gamelib.h"
 #include "game/item.h"
 #include "game/light.h"
@@ -698,8 +699,11 @@ void critter_notify_killed(int64_t victim_obj, int64_t killer_obj, int anim)
                 ObjectList followers;
                 ObjectNode* node;
 
-                // 20% of the experience cost for killing.
-                critter_give_xp(pc_killer_obj, 20 * obj_field_int32_get(victim_obj, OBJ_F_NPC_EXPERIENCE_WORTH) / 100);
+                int experience_worth = obj_field_int32_get(victim_obj, OBJ_F_NPC_EXPERIENCE_WORTH);
+                if (!enhanced_config_get()->experience_on_kill) {
+                    experience_worth = 20 * experience_worth / 100;
+                }
+                critter_give_xp(pc_killer_obj, experience_worth);
                 obj_field_int32_set(victim_obj, OBJ_F_NPC_EXPERIENCE_WORTH, 0);
 
                 // Adjust alignment.

@@ -11,6 +11,7 @@
 #include "game/curse.h"
 #include "game/damage_type.h"
 #include "game/descriptions.h"
+#include "game/enhanced_config.h"
 #include "game/gamelib.h"
 #include "game/gsound.h"
 #include "game/hrp.h"
@@ -6765,7 +6766,8 @@ void sub_554830(int64_t a1, int64_t a2)
     effectiveness -= skill_invocation_difficulty(&skill_invocation);
 
     if (weapon_obj != OBJ_HANDLE_NULL
-        && skill != SKILL_THROWING) {
+        && skill != SKILL_THROWING
+        && !enhanced_config_get()->ignore_aptitude_to_hit) {
         v3 = sub_461620(weapon_obj, a1, a2);
         if (v3 > 0) {
             if (v3 > 20) {

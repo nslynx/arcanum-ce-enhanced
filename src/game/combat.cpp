@@ -12,6 +12,7 @@
 #include "game/critter.h"
 #include "game/descriptions.h"
 #include "game/effect.h"
+#include "game/enhanced_config.h"
 #include "game/fate.h"
 #include "game/gamelib.h"
 #include "game/gsound.h"
@@ -868,7 +869,9 @@ int sub_4B3170(CombatContext* combat)
         }
 
         int v3 = 0;
-        if (combat->weapon_obj != OBJ_HANDLE_NULL && combat->skill != SKILL_THROWING) {
+        if (combat->weapon_obj != OBJ_HANDLE_NULL
+            && combat->skill != SKILL_THROWING
+            && !enhanced_config_get()->ignore_aptitude_to_hit) {
             v3 = sub_461620(combat->weapon_obj, combat->attacker_obj, combat->target_obj);
         }
 
@@ -1845,7 +1848,8 @@ void combat_dmg(CombatContext* combat)
                 }
                 obj_field_int32_set(combat->target_obj, OBJ_F_NPC_EXPERIENCE_POOL, remaining_experience - awarded_experience);
 
-                if (obj_field_int32_get(combat->field_30, OBJ_F_TYPE) == OBJ_TYPE_PC) {
+                if (!enhanced_config_get()->experience_on_kill
+                    && obj_field_int32_get(combat->field_30, OBJ_F_TYPE) == OBJ_TYPE_PC) {
                     critter_give_xp(combat->field_30, awarded_experience);
                 }
             }
