@@ -38,6 +38,7 @@ void map_starting_loc_get(int64_t* loc_ptr);
 void map_starting_loc_set(int64_t loc);
 void map_paths(char** base_path_ptr, char** save_path_ptr);
 bool map_preprocess_mobile(const char* name);
+void map_cache_guid_check_set(bool enabled);
 void map_clear_objects(void);
 void map_enable_gender_check(void);
 void map_gender_check(void);

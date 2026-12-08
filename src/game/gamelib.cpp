@@ -2,6 +2,8 @@
 
 #include <stdio.h>
 
+#include <filesystem>
+
 #include "game/ai.h"
 #include "game/anim.h"
 #include "game/anim_private.h"
@@ -17,12 +19,12 @@
 #include "game/curse.h"
 #include "game/description.h"
 #include "game/dialog.h"
+#include "game/enhanced_config.h"
 #include "game/facade.h"
 #include "game/gameinit.h"
 #include "game/gfade.h"
 #include "game/gmovie.h"
 #include "game/gsound.h"
-#include "game/highres_config.h"
 #include "game/hrp.h"
 #include "game/invensource.h"
 #include "game/item.h"
@@ -122,8 +124,11 @@ static void gamelib_draw_editor(GameDrawInfo* draw_info);
 static void gamelib_logo(void);
 static void gamelib_splash(tig_window_handle_t window_handle);
 static void gamelib_load_data(void);
+static bool gamelib_load_enhanced_packages(void);
 static bool gamelib_load_module_data(const char* module_name);
 static void gamelib_unload_module_data(void);
+static bool gamelib_saveinfo_extension_supported(const char* ext);
+static void gamelib_save_path_get(char* path, size_t size, const char* module, const char* name, const char* extension, const char* mve_extension);
 
 // 0x59A330
 static GameLibModule gamelib_modules[] = {
@@ -217,6 +222,9 @@ static TigRect gamelib_iso_content_rect;
 
 // 0x5D0028
 static char gamelib_mod_patch_paths[GAMELIB_MAX_PATCH_COUNT][TIG_MAX_PATH];
+
+static char gamelib_enhanced_language_path[TIG_MAX_PATH];
+static char gamelib_enhanced_mods_path[TIG_MAX_PATH];
 
 // FIXME: Should be of TIG_MAX_PATH (260), not 256.
 //
@@ -330,7 +338,7 @@ bool gamelib_init(GameInitInfo* init_info)
     gamelib_load_data();
 
     if (!init_info->editor) {
-        if (highres_config_get()->logos) {
+        if (enhanced_config_get()->logos) {
             gamelib_logo();
         }
 
@@ -1261,6 +1269,28 @@ void gamelib_set_extra_load_func(GameExtraLoadFunc func)
     gamelib_extra_load_func = func;
 }
 
+static bool gamelib_saveinfo_extension_supported(const char* ext)
+{
+    return SDL_strcasecmp(ext, ".gsi") == 0 || SDL_strcasecmp(ext, ".gss") == 0;
+}
+
+static void gamelib_save_path_get(char* path, size_t size, const char* module, const char* name, const char* extension, const char* mve_extension)
+{
+    if (module != NULL) {
+        snprintf(path, size, ".\\Modules\\%s\\save\\%s%s", module, name, extension);
+    } else {
+        snprintf(path, size, "save\\%s%s", name, extension);
+    }
+
+    if (mve_extension != NULL && !tig_file_exists(path, NULL)) {
+        if (module != NULL) {
+            snprintf(path, size, ".\\Modules\\%s\\save\\%s%s", module, name, mve_extension);
+        } else {
+            snprintf(path, size, "save\\%s%s", name, mve_extension);
+        }
+    }
+}
+
 // 0x403900
 void gamelib_savelist_create(GameSaveList* save_list)
 {
@@ -1277,7 +1307,7 @@ void gamelib_savelist_create(GameSaveList* save_list)
 
     for (index = 0; index < file_list.count; index++) {
         compat_splitpath(file_list.entries[index].path, NULL, NULL, fname, ext);
-        if (SDL_strcasecmp(ext, ".gsi") == 0) {
+        if (gamelib_saveinfo_extension_supported(ext)) {
             save_list->names = (char**)REALLOC(save_list->names, sizeof(save_list->names) * (save_list->count + 1));
             save_list->names[save_list->count++] = STRDUP(fname);
         }
@@ -1304,7 +1334,7 @@ void gamelib_savelist_create_module(const char* module, GameSaveList* save_list)
 
     for (index = 0; index < file_list.count; index++) {
         compat_splitpath(file_list.entries[index].path, NULL, NULL, fname, ext);
-        if (SDL_strcasecmp(ext, ".gsi") == 0) {
+        if (gamelib_saveinfo_extension_supported(ext)) {
             save_list->names = (char**)REALLOC(save_list->names, sizeof(save_list->names) * (save_list->count + 1));
             save_list->names[save_list->count++] = STRDUP(fname);
         }
@@ -1350,16 +1380,7 @@ void gamelib_savelist_sort(GameSaveList* save_list, GameSaveListOrder order, boo
 
     for (index = 0; index < save_list->count; index++) {
         entries[index].path = save_list->names[index];
-        if (save_list->module != NULL) {
-            snprintf(path, sizeof(path),
-                ".\\Modules\\%s\\save\\%s.gsi",
-                save_list->module,
-                save_list->names[index]);
-        } else {
-            snprintf(path, sizeof(path),
-                "save\\%s.gsi",
-                save_list->names[index]);
-        }
+        gamelib_save_path_get(path, sizeof(path), save_list->module, save_list->names[index], ".gsi", ".gss");
 
         if (!tig_file_exists(path, &file_info)) {
             tig_debug_printf("GameLib: : ERROR: Couldn't find file!\n");
@@ -1567,7 +1588,7 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
     int size;
     bool success = false;
 
-    snprintf(byte_5D0A50, sizeof(byte_5D0A50), "save\\%s.gsi", name);
+    gamelib_save_path_get(byte_5D0A50, sizeof(byte_5D0A50), NULL, name, ".gsi", ".gss");
 
     stream = tig_file_fopen(byte_5D0A50, "rb");
     if (stream == NULL) {
@@ -1579,6 +1600,9 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
     strcpy(byte_5D0A50, "save\\");
     strncpy(&(byte_5D0A50[5]), name, 8);
     strcpy(&(byte_5D0A50[13]), ".bmp");
+    if (!tig_file_exists(byte_5D0A50, NULL)) {
+        strcpy(&(byte_5D0A50[13]), ".rle");
+    }
 
     do {
         if (tig_video_buffer_load_from_bmp(byte_5D0A50, &save_info->thumbnail_video_buffer, 0x1) != TIG_OK) break;
@@ -1834,6 +1858,54 @@ void gamelib_load_data(void)
     tig_file_repository_add("data");
 }
 
+static bool gamelib_add_enhanced_repository(const char* path, char* tracked_path)
+{
+    if (!tig_file_exists(path, NULL)) {
+        tig_debug_printf("Enhanced: required package not found: %s\n", path);
+        return false;
+    }
+    if (!tig_file_repository_add(path)) {
+        tig_debug_printf("Enhanced: failed to add package: %s\n", path);
+        return false;
+    }
+    strcpy(tracked_path, path);
+    return true;
+}
+
+static bool gamelib_load_enhanced_packages(void)
+{
+    const EnhancedConfig* config = enhanced_config_get();
+    if (!config->loaded) {
+        return true;
+    }
+
+    bool mve = std::filesystem::exists("ArcanumA_Language.dat");
+    if (config->language == "en" && mve) {
+        if (!gamelib_add_enhanced_repository("Mods\\Languages\\mve-en.dat", gamelib_enhanced_language_path)) {
+            return false;
+        }
+    } else if (config->language == "ru" && !mve) {
+        if (!gamelib_add_enhanced_repository("Mods\\Languages\\mve-ru-gog.dat", gamelib_enhanced_language_path)) {
+            return false;
+        }
+    }
+
+    int mask = (config->mve_rebalance ? 1 : 0)
+        | (config->grenade_rebalance ? 2 : 0)
+        | (config->tech_items ? 4 : 0);
+    if (mask == 0) {
+        return true;
+    }
+
+    const char* base = mve ? "mve" : "gog";
+    const char* language = config->language == "auto"
+        ? (mve ? "ru" : "en")
+        : config->language.c_str();
+    char path[TIG_MAX_PATH];
+    snprintf(path, TIG_MAX_PATH, "Mods\\%s-%s\\mods-%d.dat", base, language, mask);
+    return gamelib_add_enhanced_repository(path, gamelib_enhanced_mods_path);
+}
+
 // 0x404C10
 bool gamelib_load_module_data(const char* module_name)
 {
@@ -1862,6 +1934,12 @@ bool gamelib_load_module_data(const char* module_name)
         path1[end] = '\0';
 
         for (index = 0; index < GAMELIB_MAX_PATCH_COUNT; index++) {
+            if (enhanced_config_get()->loaded
+                && SDL_strcasecmp(module_name, "Arcanum") == 0
+                && index >= 7) {
+                continue;
+            }
+
             snprintf(path2, TIG_MAX_PATH, "%s.patch%d", path1, index);
             if (tig_file_exists(path2, NULL)) {
                 if (!tig_file_repository_add(path2)) {
@@ -1878,6 +1956,10 @@ bool gamelib_load_module_data(const char* module_name)
     if (tig_file_is_directory(path1)) {
         tig_file_repository_add(path1);
         strcpy(gamelib_mod_dir_path, path1);
+        if (!gamelib_load_enhanced_packages()) {
+            gamelib_unload_module_data();
+            return false;
+        }
         return true;
     }
 
@@ -1890,6 +1972,10 @@ bool gamelib_load_module_data(const char* module_name)
 
         tig_file_repository_add(path1);
         strcpy(gamelib_mod_dir_path, path1);
+        if (!gamelib_load_enhanced_packages()) {
+            gamelib_unload_module_data();
+            return false;
+        }
         return true;
     }
 
@@ -1918,6 +2004,15 @@ void gamelib_unload_module_data(void)
             tig_file_repository_remove(gamelib_mod_patch_paths[index]);
             gamelib_mod_patch_paths[index][0] = '\0';
         }
+    }
+
+    if (gamelib_enhanced_mods_path[0] != '\0') {
+        tig_file_repository_remove(gamelib_enhanced_mods_path);
+        gamelib_enhanced_mods_path[0] = '\0';
+    }
+    if (gamelib_enhanced_language_path[0] != '\0') {
+        tig_file_repository_remove(gamelib_enhanced_language_path);
+        gamelib_enhanced_language_path[0] = '\0';
     }
 
     if (gamelib_mod_dat_path[0] != '\0') {

@@ -16,6 +16,7 @@
 #include "game/critter.h"
 #include "game/descriptions.h"
 #include "game/dialog.h"
+#include "game/enhanced_config.h"
 #include "game/gamelib.h"
 #include "game/gmovie.h"
 #include "game/gsound.h"
@@ -69,6 +70,7 @@ int main(int argc, char** argv)
     TigVideoScreenshotSettings screenshotter;
     GameInitInfo game_init_info;
     const HighResConfig* highres_config;
+    const EnhancedConfig* enhanced;
     char* pch;
     int value;
     tig_art_id_t cursor_art_id;
@@ -89,6 +91,8 @@ int main(int argc, char** argv)
 
     highres_config_load();
     highres_config = highres_config_get();
+    enhanced_config_load();
+    enhanced = enhanced_config_get();
 
     init_info.texture_width = 1024;
     init_info.texture_height = 1024;
@@ -108,7 +112,7 @@ int main(int argc, char** argv)
         init_info.flags |= TIG_INITIALIZE_FPS;
     }
 
-    if (strstr(lpCmdLine, "-nosound") != NULL) {
+    if (enhanced->no_sound || strstr(lpCmdLine, "-nosound") != NULL) {
         init_info.flags |= TIG_INITIALIZE_NO_SOUND;
     }
 
@@ -174,14 +178,14 @@ int main(int argc, char** argv)
         gamelib_patch_lvl_set(pch + 9);
     }
 
-    init_info.width = highres_config->width;
-    init_info.height = highres_config->height;
+    init_info.width = enhanced->width;
+    init_info.height = enhanced->height;
     init_info.bpp = 32;
     init_info.art_file_path_resolver = name_resolve_path;
     init_info.art_id_reset_func = name_normalize_aid;
     init_info.sound_file_path_resolver = gsound_resolve_path;
 
-    if (highres_config->windowed) {
+    if (enhanced->windowed) {
         init_info.flags |= TIG_INITIALIZE_WINDOWED;
     }
 
@@ -251,7 +255,7 @@ int main(int argc, char** argv)
         value = atoi(pch + 11);
         scroll_fps_set(value);
     } else {
-        scroll_fps_set(highres_config->scroll_fps);
+        scroll_fps_set(enhanced->scroll_fps);
     }
 
     pch = strstr(lpCmdLine, "-scrolldist:");
@@ -259,12 +263,16 @@ int main(int argc, char** argv)
         value = atoi(pch + 12);
         scroll_distance_set(value);
     } else {
-        scroll_distance_set(highres_config->scroll_dist);
+        scroll_distance_set(enhanced->scroll_dist);
     }
 
     pch = strstr(lpCmdLine, "-mod:");
     if (pch != NULL) {
         gamelib_default_module_name_set(pch + 5);
+    }
+
+    if (enhanced->keep_map_cache || strstr(lpCmdLine, "-keepmapcache") != NULL) {
+        map_cache_guid_check_set(false);
     }
 
     tig_art_interface_id_create(0, 0, 0, 0, &cursor_art_id);
@@ -290,7 +298,7 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
-    if (highres_config->intro) {
+    if (enhanced->intro) {
         gmovie_play(8, GAME_MOVIE_NO_FINAL_FLIP, 0);
     }
 

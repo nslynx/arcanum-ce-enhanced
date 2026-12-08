@@ -1052,6 +1052,13 @@ void map_paths(char** base_path_ptr, char** save_path_ptr)
     }
 }
 
+static bool map_cache_guid_check_enabled = true;
+
+void map_cache_guid_check_set(bool enabled)
+{
+    map_cache_guid_check_enabled = enabled;
+}
+
 // 0x4102F0
 bool map_preprocess_mobile(const char* name)
 {
@@ -1087,6 +1094,10 @@ bool map_preprocess_mobile(const char* name)
         }
 
         tig_file_fclose(stream);
+
+        if (!map_cache_guid_check_enabled) {
+            return true;
+        }
 
         if (tig_guid_is_equal(&file_guid, &guid)) {
             return true;
@@ -1456,8 +1467,10 @@ bool map_load_mobile(const char* base_path, const char* save_path)
         while (tig_file_fread(&oid, sizeof(oid), 1, stream) == 1) {
             obj = obj_pool_perm_lookup(oid);
             if (obj == OBJ_HANDLE_NULL) {
+                char oid_text[OID_STR_LEN];
+                objid_id_to_str(oid_text, oid);
                 tig_file_fclose(stream);
-                tig_debug_printf("Error retrieving object handle to apply differences\n");
+                tig_debug_printf("Error retrieving object handle to apply differences: %s\n", oid_text);
                 return false;
             }
 

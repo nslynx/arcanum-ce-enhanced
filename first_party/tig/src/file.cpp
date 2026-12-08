@@ -294,12 +294,18 @@ bool tig_file_unarchive_native(const char* src, const char* dst)
     tig_file_mkdir(dst);
 
     SDL_snprintf(path1, sizeof(path1), "%s.tfai", src);
+    if (!tig_file_exists_native(path1, NULL)) {
+        SDL_snprintf(path1, sizeof(path1), "%s.tfsi", src);
+    }
     index_stream = tig_file_fopen_native(path1, "rb");
     if (index_stream == NULL) {
         return false;
     }
 
     SDL_snprintf(path1, sizeof(path1), "%s.tfaf", src);
+    if (!tig_file_exists_native(path1, NULL)) {
+        SDL_snprintf(path1, sizeof(path1), "%s.tfsf", src);
+    }
     data_stream = tig_file_fopen_native(path1, "rb");
     if (data_stream == NULL) {
         // FIXME: Leaks `stream1`.
