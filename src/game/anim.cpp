@@ -26,6 +26,7 @@
 #include "game/resistance.h"
 #include "game/sfx.h"
 #include "game/skill.h"
+#include "game/stackables.h"
 #include "game/stat.h"
 #include "game/teleport.h"
 #include "game/tile.h"
@@ -7928,6 +7929,7 @@ bool sub_42AB90(AnimRunInfo* run_info)
 
     run_info->cur_stack_data->params[AGDATA_SCRATCH_OBJ].obj = OBJ_HANDLE_NULL;
 
+    stackable_hotkey_refill_if_pending(item_obj);
     return true;
 }
 

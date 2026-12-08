@@ -34,6 +34,7 @@
 #include "game/skill.h"
 #include "game/snd.h"
 #include "game/spell.h"
+#include "game/stackables.h"
 #include "game/stat.h"
 #include "game/target.h"
 #include "game/tc.h"
@@ -829,7 +830,7 @@ static int dword_64C47C[2];
 static int intgame_ui_primary_button_icons[UI_PRIMARY_BUTTON_COUNT];
 
 // 0x64C498
-static tig_font_handle_t intgame_flare12_white_font;
+tig_font_handle_t intgame_flare12_white_font;
 
 // 0x64C49C
 static tig_font_handle_t intgame_flare12_red_font;
@@ -3742,9 +3743,13 @@ void intgame_hotkey_activate(Hotkey* hotkey)
                 || (sub_462C30(pc_obj, v2)
                     && (obj_field_int32_get(v2, OBJ_F_ITEM_FLAGS) & OIF_USE_IS_THROW) == 0)) {
                 v1 = item_find_first_matching_prototype(pc_obj, v2);
-                if (v1 != OBJ_HANDLE_NULL) {
+                if (v1 != OBJ_HANDLE_NULL && !stackable_is_item(v2)) {
                     v2 = v1;
                 }
+            }
+
+            if (stackable_is_item(v2) && !stackable_hotkey_prepare_use(v2)) {
+                break;
             }
 
             if (sub_462C30(pc_obj, v2)
@@ -4652,7 +4657,12 @@ void iso_interface_window_enable(RotatingWindowType window_type)
         intgame_quantity = 0;
 
         obj = sub_579760();
-        fld = sub_462410(obj, &qty_fld);
+        if (inven_ui_custom_quantity_item_get() == obj) {
+            fld = OBJ_F_CRITTER_BULLETS;
+            qty_fld = OBJ_F_ITEM_PAD_I_1;
+        } else {
+            fld = sub_462410(obj, &qty_fld);
+        }
         if (fld != -1) {
             intgame_max_quantity = obj_field_int32_get(obj, qty_fld);
             switch (fld) {
@@ -4673,6 +4683,10 @@ void iso_interface_window_enable(RotatingWindowType window_type)
                 break;
             }
 
+            if (inven_ui_custom_quantity_item_get() == obj) {
+                blit_info.art_id = obj_field_int32_get(obj, OBJ_F_ITEM_INV_AID);
+            }
+
             tig_art_frame_data(blit_info.art_id, &art_frame_data);
 
             src_rect.x = 0;
@@ -4684,6 +4698,28 @@ void iso_interface_window_enable(RotatingWindowType window_type)
             dst_rect.y = 93;
             dst_rect.width = art_frame_data.width;
             dst_rect.height = art_frame_data.height;
+            if (inven_ui_custom_quantity_item_get() == obj) {
+                int width = art_frame_data.width;
+                int height = art_frame_data.height;
+                if (width > 76) {
+                    height = height * 76 / width;
+                    width = 76;
+                }
+                if (height > 44) {
+                    width = width * 44 / height;
+                    height = 44;
+                }
+                if (width < 1) {
+                    width = 1;
+                }
+                if (height < 1) {
+                    height = 1;
+                }
+                dst_rect.x = 271 + (76 - width) / 2;
+                dst_rect.y = 95 + (44 - height) / 2;
+                dst_rect.width = width;
+                dst_rect.height = height;
+            }
 
             blit_info.flags = 0;
             blit_info.src_rect = &src_rect;
@@ -5000,6 +5036,7 @@ bool intgame_mode_set(IntgameMode mode)
             item_flags_unset(obj, OIF_NO_DISPLAY);
 
             inven_ui_update(OBJ_HANDLE_NULL);
+            inven_ui_custom_quantity_reset();
             break;
         case INTGAME_MODE_SCHEMATIC:
             v1 = true;
@@ -5060,7 +5097,9 @@ bool intgame_mode_set(IntgameMode mode)
             break;
         case INTGAME_MODE_QUANTITY:
             obj = sub_579760();
-            item_flags_set(obj, OIF_NO_DISPLAY);
+            if (inven_ui_custom_quantity_item_get() != obj) {
+                item_flags_set(obj, OIF_NO_DISPLAY);
+            }
             inven_ui_update(OBJ_HANDLE_NULL);
             break;
         default:
@@ -7261,6 +7300,22 @@ void intgame_examine_item(int64_t pc_obj, int64_t item_obj, char* str)
                 MSG_TEXT_HALIGN_RIGHT);
         }
     }
+
+    if (stackable_is_item(item_obj)) {
+        value = IS_HOTKEY_INV_LOC(item_inventory_location_get(item_obj))
+            ? item_count_items_matching_prototype(pc_obj, item_obj)
+            : stackable_quantity_get(item_obj);
+        if (value > 1) {
+            mes_file_entry.num = 6; // "Quantity"
+            mes_get_msg(intgame_mes_file, &mes_file_entry);
+            snprintf(buffer, sizeof(buffer), "%s: %d", mes_file_entry.str, value);
+            intgame_message_window_write_text(intgame_rotwin_text_frame[intgame_iso_window_type].window_handle,
+                buffer,
+                &stru_5C70E8,
+                intgame_flare12_white_font,
+                MSG_TEXT_HALIGN_LEFT);
+        }
+    }
 }
 
 // 0x555780
@@ -8163,6 +8218,10 @@ void intgame_notify_item_inserted_or_removed(int64_t item_obj, bool removed, int
 {
     int index;
     Hotkey* hotkey;
+
+    if (!removed) {
+        hotkey_ui_on_item_inserted(item_obj, inventory_location);
+    }
 
     for (index = 0; index < 10; index++) {
         hotkey = sub_57F240(index);

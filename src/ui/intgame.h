@@ -67,6 +67,7 @@ enum RotatingWindowType {
 };
 
 extern tig_font_handle_t intgame_morph15_white_font;
+extern tig_font_handle_t intgame_flare12_white_font;
 
 bool intgame_init(GameInitInfo* init_info);
 void intgame_reset(void);

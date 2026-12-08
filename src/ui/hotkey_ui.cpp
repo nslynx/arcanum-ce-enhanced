@@ -10,6 +10,7 @@
 #include "game/player.h"
 #include "game/sfx.h"
 #include "game/spell.h"
+#include "game/stackables.h"
 #include "ui/intgame.h"
 #include "ui/inven_ui.h"
 #include "ui/mainmenu_ui.h"
@@ -23,6 +24,10 @@ static void intgame_hotkey_mouse_load(tig_art_id_t art_id, bool a2);
 static void sub_57ED60(Hotkey* hotkey, int a2);
 static void sub_57EE30(int64_t a1, int inventory_location);
 static bool button_create_no_art(UiButtonInfo* button_info, int width, int height);
+
+static int visual_hotkey_index = -1;
+static tig_art_id_t visual_hotkey_art;
+static int visual_hotkey_count = -1;
 
 // 0x5CB494
 static int dword_5CB494[10] = {
@@ -297,6 +302,7 @@ bool hotkey_ui_load(GameLoadInfo* load_info)
         }
     }
 
+    hotkey_ui_normalize();
     return true;
 }
 
@@ -517,6 +523,20 @@ void intgame_hotkey_refresh(int index)
     }
 
     hotkey = &(stru_6835E0[index]);
+
+    if (index == visual_hotkey_index) {
+        Hotkey saved = *hotkey;
+        int saved_index = visual_hotkey_index;
+        hotkey->flags = 0;
+        hotkey->type = HOTKEY_SKILL;
+        hotkey->count = visual_hotkey_count;
+        hotkey->art_id = visual_hotkey_art;
+        visual_hotkey_index = -1;
+        intgame_hotkey_refresh(index);
+        visual_hotkey_index = saved_index;
+        *hotkey = saved;
+        return;
+    }
 
     if (tig_art_interface_id_create(dword_5CB494[0], 0, 0, 0, &art_id) == TIG_OK) {
         tig_art_frame_data(art_id, &art_frame_data);
@@ -923,6 +943,15 @@ bool sub_57E8D0(TigMessageMouseEvent mouse_event)
         case HOTKEY_NONE:
             break;
         case HOTKEY_ITEM:
+            stackable_hotkey_reset();
+            if (stackable_is_item(stru_683950.item_obj.obj)) {
+                int64_t single_obj = stackable_take_single(stru_683950.item_obj.obj);
+                if (single_obj == OBJ_HANDLE_NULL) {
+                    hotkey_ui_cancel_drag();
+                    return true;
+                }
+                sub_4440E0(single_obj, &(stru_683950.item_obj));
+            }
             sub_573840();
             item_inventory_location_get(stru_683950.item_obj.obj); // FIXME: Useless.
             flags = obj_field_int32_get(stru_683950.item_obj.obj, OBJ_F_ITEM_FLAGS);
@@ -1225,6 +1254,95 @@ bool sub_57F260(void)
     return ret;
 }
 
+void hotkey_ui_visual_reset(void)
+{
+    visual_hotkey_index = -1;
+    visual_hotkey_art = TIG_ART_ID_INVALID;
+    visual_hotkey_count = -1;
+}
+
+void hotkey_ui_preserve_on_use(int index)
+{
+    Hotkey* hotkey = sub_57F240(index);
+    int64_t item_obj = hotkey->item_obj.obj;
+    if (hotkey->type == HOTKEY_ITEM && item_obj != OBJ_HANDLE_NULL
+        && stackable_hotkey_is_pending(item_obj, index + 2000)
+        && inven_ui_drag_item_obj_get() == item_obj) {
+        visual_hotkey_count = hotkey->count;
+        visual_hotkey_art = obj_field_int32_get(item_obj, OBJ_F_ITEM_INV_AID);
+        visual_hotkey_index = index;
+        stackable_hotkey_set_returned(false);
+    }
+
+    sub_57EF90(index);
+}
+
+void hotkey_ui_on_item_inserted(int64_t item_obj, int inventory_location)
+{
+    if (!IS_HOTKEY_INV_LOC(inventory_location)) {
+        return;
+    }
+
+    hotkey_ui_visual_reset();
+    if (stackable_hotkey_is_pending(item_obj, inventory_location)) {
+        stackable_hotkey_set_returned(true);
+    }
+}
+
+static int64_t hotkey_ui_find_single(int64_t pc_obj, int inventory_location)
+{
+    int count = obj_field_int32_get(pc_obj, OBJ_F_CRITTER_INVENTORY_NUM);
+    for (int index = 0; index < count; index++) {
+        int64_t item_obj = obj_arrayfield_handle_get(pc_obj, OBJ_F_CRITTER_INVENTORY_LIST_IDX, index);
+        if (stackable_is_item(item_obj)
+            && item_inventory_location_get(item_obj) == inventory_location) {
+            return item_obj;
+        }
+    }
+
+    return OBJ_HANDLE_NULL;
+}
+
+void hotkey_ui_normalize(void)
+{
+    stackable_hotkey_reset();
+    int64_t pc_obj = player_get_local_pc_obj();
+    if (pc_obj == OBJ_HANDLE_NULL) {
+        return;
+    }
+
+    for (int index = 0; index < 10; index++) {
+        Hotkey* hotkey = sub_57F240(index);
+        if (hotkey->type != HOTKEY_ITEM || !stackable_is_item(hotkey->item_obj.obj)) {
+            continue;
+        }
+
+        int location = index + 2000;
+        int64_t previous_obj = hotkey->item_obj.obj;
+        int64_t single_obj = hotkey_ui_find_single(pc_obj, location);
+        if (single_obj != OBJ_HANDLE_NULL) {
+            if (single_obj != previous_obj) {
+                sub_57EF90(index);
+                sub_57EED0(single_obj, location);
+            } else {
+                intgame_hotkey_refresh(index);
+            }
+            continue;
+        }
+
+        int64_t parent_obj = OBJ_HANDLE_NULL;
+        if (!item_parent(previous_obj, &parent_obj) || parent_obj != pc_obj) {
+            continue;
+        }
+
+        single_obj = stackable_take_single(previous_obj);
+        if (single_obj != OBJ_HANDLE_NULL) {
+            sub_57EF90(index);
+            item_location_set(single_obj, location);
+        }
+    }
+}
+
 // 0x57F2C0
 void hotkey_ui_notify_item_inserted_or_removed(int64_t item_obj, bool removed)
 {
@@ -1305,4 +1423,6 @@ void intgame_hotkeys_recover(void)
             }
         }
     }
+
+    hotkey_ui_normalize();
 }

@@ -23,6 +23,7 @@
 #include "game/skill.h"
 #include "game/snd.h"
 #include "game/spell.h"
+#include "game/stackables.h"
 #include "game/stat.h"
 #include "game/target.h"
 #include "ui/hotkey_ui.h"
@@ -415,6 +416,9 @@ static int dword_739F80;
 // 0x739F84
 static int dword_739F84;
 
+static int64_t custom_quantity_item;
+static int64_t custom_quantity_transferred;
+
 // 0x572060
 bool inven_ui_init(GameInitInfo* init_info)
 {
@@ -719,6 +723,14 @@ bool inven_ui_create(int64_t pc_obj, int64_t target_obj, int mode)
     tig_art_id_t art_id;
     tig_button_handle_t button_group[2];
     unsigned int critter_flags2;
+
+    stackable_collapse_inventory(pc_obj);
+    if (target_obj != pc_obj) {
+        stackable_collapse_inventory(target_obj);
+        if (mode == INVEN_UI_MODE_BARTER) {
+            stackable_collapse_inventory(critter_substitute_inventory_get(target_obj));
+        }
+    }
 
     inven_ui_mode = static_cast<InvenUiMode>(mode);
     qword_6813A8 = target_obj;
@@ -2894,6 +2906,110 @@ bool redraw_inven_fix_bad_inven(int64_t a1, int64_t a2)
     return false;
 }
 
+static void inven_ui_draw_stack_badge(int64_t item_obj, const TigRect* cell)
+{
+    int quantity = stackable_quantity_get(item_obj);
+    if (quantity <= 1) {
+        return;
+    }
+
+    TigFont* white = (TigFont*)intgame_flare12_white_font;
+    if (white == NULL || inven_ui_window_handle == TIG_WINDOW_HANDLE_INVALID) {
+        return;
+    }
+
+    char text[16];
+    snprintf(text, sizeof(text), "%d", quantity);
+    TigFont measured{};
+    measured.str = text;
+    tig_font_push(intgame_flare12_white_font);
+    tig_font_measure(&measured);
+    tig_font_pop();
+
+    int bounds_width = measured.width + 2;
+    int bounds_height = measured.height + 2;
+    if (bounds_width + 1 > cell->width || bounds_height + 1 > cell->height) {
+        return;
+    }
+
+    int box_x = cell->x + cell->width - 1 - bounds_width;
+    int box_y = cell->y + cell->height - 1 - bounds_height;
+    static constexpr int offsets[8][2] = {
+        { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
+        { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 },
+    };
+
+    TigFont black = *white;
+    black.color &= 0xFF000000;
+    black.underline_color &= 0xFF000000;
+    black.strike_through_color &= 0xFF000000;
+    tig_font_push((tig_font_handle_t)&black);
+    for (const auto& offset : offsets) {
+        TigRect rect{ box_x + 1 + offset[0], box_y + 1 + offset[1], measured.width, measured.height };
+        tig_window_text_write(inven_ui_window_handle, text, &rect);
+    }
+    tig_font_pop();
+
+    tig_font_push(intgame_flare12_white_font);
+    TigRect rect{ box_x + 1, box_y + 1, measured.width, measured.height };
+    tig_window_text_write(inven_ui_window_handle, text, &rect);
+    tig_font_pop();
+}
+
+static void inven_ui_draw_stack_badges(int64_t parent_obj, bool target)
+{
+    int inventory_num_field;
+    int inventory_list_field;
+    if (parent_obj == OBJ_HANDLE_NULL
+        || !inventory_fields_from_obj_type(obj_field_int32_get(parent_obj, OBJ_F_TYPE),
+            &inventory_num_field,
+            &inventory_list_field)) {
+        return;
+    }
+
+    bool barter = inven_ui_mode == INVEN_UI_MODE_BARTER;
+    int base_x = target ? 8 : 368;
+    int base_y = target ? (barter ? 168 : 136) : 8;
+    int visible_height = target ? (barter ? 224 : 256) : 0;
+    int count = obj_field_int32_get(parent_obj, inventory_num_field);
+    for (int index = 0; index < count; index++) {
+        int64_t item_obj = obj_arrayfield_handle_get(parent_obj, inventory_list_field, index);
+        if (!stackable_is_item(item_obj) || stackable_quantity_get(item_obj) <= 1
+            || (obj_field_int32_get(item_obj, OBJ_F_ITEM_FLAGS) & OIF_NO_DISPLAY) != 0) {
+            continue;
+        }
+
+        int location = item_inventory_location_get(item_obj);
+        if (location < 0 || location >= 1000) {
+            continue;
+        }
+
+        int icon_width = 1;
+        int icon_height = 1;
+        item_inv_icon_size(item_obj, &icon_width, &icon_height);
+        TigRect cell{
+            base_x + 32 * (location % 10),
+            base_y + 32 * (location / 10 - (target ? dword_681508 : 0)),
+            32 * icon_width,
+            32 * icon_height,
+        };
+        if (target && (cell.y < base_y || cell.y + cell.height > base_y + visible_height)) {
+            continue;
+        }
+        inven_ui_draw_stack_badge(item_obj, &cell);
+    }
+}
+
+static void inven_ui_draw_visible_stack_badges(void)
+{
+    if (inven_ui_panel == INVEN_UI_PANEL_INVENTORY) {
+        inven_ui_draw_stack_badges(inven_ui_pc_obj, false);
+    }
+    if (qword_6813A8 != OBJ_HANDLE_NULL && inven_ui_target_panel == INVEN_UI_PANEL_INVENTORY) {
+        inven_ui_draw_stack_badges(qword_6813A8, true);
+    }
+}
+
 // 0x576520
 void redraw_inven(bool a1)
 {
@@ -3767,6 +3883,7 @@ void redraw_inven(bool a1)
 
     intgame_pc_lens_redraw();
     scrollbar_ui_control_redraw(inven_ui_target_inventory_scrollbar);
+    inven_ui_draw_visible_stack_badges();
 }
 
 // 0x5782D0
@@ -3795,6 +3912,7 @@ void sub_578330(int64_t a1, int64_t a2)
 {
     int gold;
     int pos;
+    bool custom_stack = stackable_is_item(a1);
 
     if (dword_6810FC) {
         dword_681440 = 0;
@@ -3802,7 +3920,9 @@ void sub_578330(int64_t a1, int64_t a2)
     }
 
     if (a2 == inven_ui_pc_obj) {
-        dword_681440 = item_cost(a1, inven_ui_pc_obj, qword_682C78, 0);
+        dword_681440 = custom_stack
+            ? item_cost_unit(a1, inven_ui_pc_obj, qword_682C78, false)
+            : item_cost(a1, inven_ui_pc_obj, qword_682C78, false);
         if (dword_681440 != 0) {
             gold = item_gold_get(qword_682C78);
             if (object_script_execute(a1, qword_682C78, inven_ui_pc_obj, SAP_BUY_OBJECT, 0)) {
@@ -3832,7 +3952,9 @@ void sub_578330(int64_t a1, int64_t a2)
             }
         }
     } else {
-        dword_681440 = item_cost(a1, qword_682C78, inven_ui_pc_obj, 0);
+        dword_681440 = custom_stack
+            ? item_cost_unit(a1, qword_682C78, inven_ui_pc_obj, false)
+            : item_cost(a1, qword_682C78, inven_ui_pc_obj, false);
         if (dword_681440 != 0) {
             if ((obj_field_int32_get(a1, OBJ_F_ITEM_FLAGS) & OIF_WONT_SELL) != 0
                 || IS_WEAR_INV_LOC(item_inventory_location_get(a1))) {
@@ -3851,7 +3973,7 @@ void sub_578330(int64_t a1, int64_t a2)
                 int worth;
                 int discount;
 
-                worth = item_worth(a1);
+                worth = custom_stack ? item_unit_worth(a1) : item_worth(a1);
                 discount = 100 * (dword_681440 - worth) / worth;
                 if (discount == 0) {
                     discount = 1;
@@ -3928,6 +4050,11 @@ void sub_5788C0(int64_t item_obj, int64_t target_obj, int new_inventory_location
     int qty_fld;
     int qty;
 
+    if (custom_quantity_item != OBJ_HANDLE_NULL) {
+        intgame_mode_set(INTGAME_MODE_MAIN);
+    }
+    custom_quantity_transferred = OBJ_HANDLE_NULL;
+
     sub_4A51C0(player_get_local_pc_obj(), item_obj);
 
     if (target_obj == qword_681450) {
@@ -3972,6 +4099,8 @@ void sub_5788C0(int64_t item_obj, int64_t target_obj, int new_inventory_location
         gsound_play_sfx(sound_id, 1);
     } else {
         obj_type = obj_field_int32_get(item_obj, OBJ_F_TYPE);
+        custom_quantity_item = stackable_is_item(item_obj)
+            && stackable_quantity_get(item_obj) > 1 ? item_obj : OBJ_HANDLE_NULL;
         qword_739F70 = qword_681450;
         dword_739F80 = new_inventory_location;
         qword_739F78 = target_obj;
@@ -3984,10 +4113,15 @@ void sub_5788C0(int64_t item_obj, int64_t target_obj, int new_inventory_location
         dword_739F84 = dword_681440;
         dword_739F60 = a4;
 
-        if ((obj_type == OBJ_TYPE_GOLD || obj_type == OBJ_TYPE_AMMO)) {
+        if (obj_type == OBJ_TYPE_GOLD || obj_type == OBJ_TYPE_AMMO
+            || item_obj == custom_quantity_item) {
             sub_575770();
 
-            sub_462410(item_obj, &qty_fld);
+            if (item_obj == custom_quantity_item) {
+                qty_fld = OBJ_F_ITEM_PAD_I_1;
+            } else {
+                sub_462410(item_obj, &qty_fld);
+            }
             qty = obj_field_int32_get(item_obj, qty_fld);
             if (qty != 1) {
                 if ((inven_ui_mode == INVEN_UI_MODE_LOOT
@@ -4013,6 +4147,7 @@ void sub_5788C0(int64_t item_obj, int64_t target_obj, int new_inventory_location
 void sub_578B80(int a1)
 {
     Packet81* pkt;
+    int refresh_proto = custom_quantity_item != OBJ_HANDLE_NULL ? sub_49B290(custom_quantity_item) : 0;
 
     pkt = (Packet81*)MALLOC(sizeof(*pkt));
     pkt->type = 81;
@@ -4099,6 +4234,19 @@ void sub_578B80(int a1)
     }
 
     sub_578EA0(pkt);
+
+    if (refresh_proto != 0) {
+        for (int index = 0; index < 10; index++) {
+            Hotkey* hotkey = sub_57F240(index);
+            if (hotkey != NULL && hotkey->type == HOTKEY_ITEM
+                && stackable_is_item(hotkey->item_obj.obj)
+                && sub_49B290(hotkey->item_obj.obj) == refresh_proto) {
+                hotkey->count = item_count_items_matching_prototype(player_get_local_pc_obj(), hotkey->item_obj.obj);
+                intgame_hotkey_refresh(index);
+            }
+        }
+    }
+    inven_ui_custom_quantity_reset();
 }
 
 // 0x578EA0
@@ -4131,6 +4279,7 @@ bool sub_578EA0(Packet81* pkt)
     v4 = obj_pool_perm_lookup(pkt->field_70);
     v5 = obj_pool_perm_lookup(pkt->field_88);
     v6 = obj_pool_perm_lookup(pkt->field_A0);
+    bool custom_stack = stackable_is_item(v2) && stackable_quantity_get(v2) > 1;
 
     if (tig_net_is_active()
         && !tig_net_is_host()) {
@@ -4146,7 +4295,7 @@ bool sub_578EA0(Packet81* pkt)
     if (v6 != OBJ_HANDLE_NULL
         && player_is_local_pc_obj(v6)
         && (flags & 0x18) != 0) {
-        gold_amt = qty * item_cost(v2, v4, v6, false);
+        gold_amt = qty * (custom_stack ? item_cost_unit(v2, v4, v6, false) : item_cost(v2, v4, v6, false));
         if (gold_amt > item_gold_get(v6)) {
             dialog_copy_npc_gamble_msg(v4, v6, 4, byte_682804);
             snprintf(byte_68241C, sizeof(byte_68241C), byte_682804, gold_amt);
@@ -4217,6 +4366,45 @@ bool sub_578EA0(Packet81* pkt)
                     qword_681450 = v1;
                 }
             }
+        } else if (custom_stack) {
+            int64_t custom_obj = OBJ_HANDLE_NULL;
+            int64_t loc = obj_field_int64_get(v1, OBJ_F_LOCATION);
+            if ((flags & 0x06) != 0 && (!tig_net_is_active() || tig_net_is_host())) {
+                custom_obj = stackable_create_quantity(v2, qty, loc);
+                if (custom_obj == OBJ_HANDLE_NULL) {
+                    return true;
+                }
+            }
+
+            if (!tig_net_is_active() || tig_net_is_host()) {
+                if (!stackable_transfer_quantity(v1, v3, qty, v2, &custom_quantity_transferred)) {
+                    if (custom_obj != OBJ_HANDLE_NULL) {
+                        object_destroy(custom_obj);
+                    }
+                    return true;
+                }
+
+                if (custom_obj != OBJ_HANDLE_NULL) {
+                    if (v6 != OBJ_HANDLE_NULL) {
+                        int sound_id = sfx_item_sound(custom_obj, v1, OBJ_HANDLE_NULL, ITEM_SOUND_PICKUP);
+                        sub_4EED00(v6, sound_id);
+                    }
+                    if ((flags & 0x04) != 0) {
+                        object_pickup(custom_obj, v1);
+                        if (v6 != OBJ_HANDLE_NULL && player_is_local_pc_obj(v6)) {
+                            sub_573630(custom_obj);
+                            qword_681450 = v1;
+                        }
+                    } else if ((flags & 0x02) != 0) {
+                        object_pickup(custom_obj, v1);
+                        sub_466E50(custom_obj, loc);
+                    }
+                }
+            } else {
+                if ((flags & 0x04) != 0) {
+                    qword_681450 = v1;
+                }
+            }
         } else {
             if ((flags & 0x04) != 0) {
                 if (!tig_net_is_active() || tig_net_is_host()) {
@@ -4264,16 +4452,22 @@ bool sub_578EA0(Packet81* pkt)
     // 68
     if ((flags & 0x08) == 0) {
         if ((flags & 0x10) != 0) {
-            cost = item_cost(v2, v4, v6, false);
+            cost = custom_stack ? item_cost_unit(v2, v4, v6, false) : item_cost(v2, v4, v6, false);
         }
     } else {
         cost = 0;
     }
 
-    worth = item_worth(v2) * qty;
+    worth = (custom_stack ? item_unit_worth(v2) : item_worth(v2)) * qty;
     if (!error) {
         if (cost > 0) {
             gold_amt = qty * cost;
+            if (custom_stack && v1 == v6 && v3 != v6 && v4 != OBJ_HANDLE_NULL) {
+                int merchant_gold = item_gold_get(v4);
+                if (merchant_gold >= 0 && gold_amt > merchant_gold) {
+                    gold_amt = merchant_gold;
+                }
+            }
             if (!tig_net_is_active() || tig_net_is_host()) {
                 if (v3 == v6) {
                     if (item_gold_transfer(v3, v4, gold_amt, OBJ_HANDLE_NULL)) {
@@ -4308,6 +4502,8 @@ bool sub_578EA0(Packet81* pkt)
                     item_gold_transfer(v3, v1, qty, OBJ_HANDLE_NULL);
                 } else if (item_type == OBJ_TYPE_AMMO) {
                     item_ammo_transfer(v3, v1, qty, ammo_type, OBJ_HANDLE_NULL);
+                } else if (custom_stack && custom_quantity_transferred != OBJ_HANDLE_NULL) {
+                    stackable_transfer_quantity(v3, v1, qty, custom_quantity_transferred, NULL);
                 }
             }
         } else {
@@ -4353,6 +4549,17 @@ bool sub_578EA0(Packet81* pkt)
     }
 
     return true;
+}
+
+int64_t inven_ui_custom_quantity_item_get(void)
+{
+    return custom_quantity_item;
+}
+
+void inven_ui_custom_quantity_reset(void)
+{
+    custom_quantity_item = OBJ_HANDLE_NULL;
+    custom_quantity_transferred = OBJ_HANDLE_NULL;
 }
 
 // 0x579760

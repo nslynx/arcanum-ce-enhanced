@@ -23,6 +23,7 @@
 #include "game/script.h"
 #include "game/skill.h"
 #include "game/spell.h"
+#include "game/stackables.h"
 #include "game/stat.h"
 #include "game/tf.h"
 #include "game/timeevent.h"
@@ -34,6 +35,7 @@
 
 static bool sub_461CA0(int64_t item_obj, int64_t critter_obj, int inventory_location);
 static bool item_check_sell(int64_t item_obj, int64_t seller_pc_obj, int64_t buyer_npc_obj);
+static int item_cost_internal(int64_t item_obj, int64_t seller_obj, int64_t buyer_obj, bool a4, bool full_stack);
 static bool item_check_buy(int64_t item_obj, int64_t seller_npc_obj, int64_t buyer_pc_obj);
 static bool sub_463240(int64_t critter_obj, int lock_id);
 static bool sub_463340(int lock_id, int key_id);
@@ -379,7 +381,9 @@ int item_weight(int64_t item_obj, int64_t owner_obj)
         weight += item_adjust_magic(item_obj, owner_obj, weight_adj);
     }
 
-    if (sub_462410(item_obj, &quantity_fld) != -1) {
+    if (stackable_is_item(item_obj)) {
+        weight *= stackable_quantity_get(item_obj);
+    } else if (sub_462410(item_obj, &quantity_fld) != -1) {
         weight *= obj_field_int32_get(item_obj, quantity_fld) / 4;
     }
 
@@ -609,6 +613,10 @@ bool item_transfer(int64_t item_obj, int64_t critter_obj)
 // 0x461810
 bool item_transfer_ex(int64_t item_obj, int64_t critter_obj, int inventory_location)
 {
+    if (stackable_is_item(item_obj)) {
+        stackable_hotkey_reset();
+    }
+
     int64_t existing_item_obj;
     bool v1;
     int rc;
@@ -840,7 +848,7 @@ bool sub_461CA0(int64_t item_obj, int64_t critter_obj, int inventory_location)
 }
 
 // 0x461F20
-int item_worth(int64_t item_id)
+int item_unit_worth(int64_t item_id)
 {
     int worth;
 
@@ -856,6 +864,17 @@ int item_worth(int64_t item_id)
     return worth;
 }
 
+int item_worth(int64_t item_id)
+{
+    int worth = item_unit_worth(item_id);
+
+    if (stackable_is_item(item_id)) {
+        worth *= stackable_quantity_get(item_id);
+    }
+
+    return worth;
+}
+
 // 0x461F60
 bool sub_461F60(int64_t item_id)
 {
@@ -864,6 +883,16 @@ bool sub_461F60(int64_t item_id)
 
 // 0x461F80
 int item_cost(int64_t item_obj, int64_t seller_obj, int64_t buyer_obj, bool a4)
+{
+    return item_cost_internal(item_obj, seller_obj, buyer_obj, a4, true);
+}
+
+int item_cost_unit(int64_t item_obj, int64_t seller_obj, int64_t buyer_obj, bool a4)
+{
+    return item_cost_internal(item_obj, seller_obj, buyer_obj, a4, false);
+}
+
+static int item_cost_internal(int64_t item_obj, int64_t seller_obj, int64_t buyer_obj, bool a4, bool full_stack)
 {
     int worth;
     int mult;
@@ -880,7 +909,7 @@ int item_cost(int64_t item_obj, int64_t seller_obj, int64_t buyer_obj, bool a4)
         }
     }
 
-    worth = item_worth(item_obj);
+    worth = full_stack ? item_worth(item_obj) : item_unit_worth(item_obj);
     if (player_is_pc_obj(seller_obj)) {
         if (!a4) {
             if (!item_check_sell(item_obj, seller_obj, buyer_obj)) {
@@ -1374,6 +1403,10 @@ int item_count_items_matching_prototype(int64_t obj, int64_t a2)
     int64_t item_obj;
     int ret = 1;
 
+    if (stackable_is_item(a2)) {
+        return stackable_count(obj, a2);
+    }
+
     if (sub_49B290(a2) == BP_GENERIC_ITEM_1A) {
         return ret;
     }
@@ -1461,7 +1494,7 @@ void item_use_on_obj(int64_t source_obj, int64_t item_obj, int64_t target_obj)
         if (item_type == OBJ_TYPE_FOOD
             || item_type == OBJ_TYPE_SCROLL) {
             sub_4574D0(item_obj);
-            object_destroy(item_obj);
+            stackable_consume_one(item_obj);
         }
 
         return;
@@ -1508,7 +1541,7 @@ void item_use_on_obj(int64_t source_obj, int64_t item_obj, int64_t target_obj)
             ui_display_msg(&ui_message);
 
             sub_4574D0(item_obj);
-            object_destroy(item_obj);
+            stackable_consume_one(item_obj);
         }
 
         return;
@@ -1516,7 +1549,7 @@ void item_use_on_obj(int64_t source_obj, int64_t item_obj, int64_t target_obj)
 
     if (item_type == OBJ_TYPE_SCROLL) {
         sub_4574D0(item_obj);
-        object_destroy(item_obj);
+        stackable_consume_one(item_obj);
         return;
     }
 }
@@ -1564,8 +1597,10 @@ void item_use_on_loc(int64_t obj, int64_t item_obj, int64_t target_loc)
 
     if (obj_type == OBJ_TYPE_FOOD || obj_type == OBJ_TYPE_SCROLL) {
         sub_4574D0(item_obj);
-        object_destroy(item_obj);
+        stackable_consume_one(item_obj);
     }
+
+    stackable_hotkey_refill_if_pending(item_obj);
 }
 
 // 0x463110
@@ -3062,6 +3097,11 @@ void item_location_set(int64_t obj, int location)
 {
     int64_t owner_obj;
 
+    if (stackable_is_item(obj) && IS_HOTKEY_INV_LOC(item_inventory_location_get(obj))
+        && location >= 0 && location < 1000) {
+        stackable_hotkey_reset();
+    }
+
     item_parent(obj, &owner_obj);
     item_remove(obj);
     item_insert(obj, owner_obj, location);
@@ -3597,6 +3637,11 @@ bool item_inventory_slots_has_room_for(int64_t item_obj, int64_t parent_obj, int
 
     num_rows = obj_field_int32_get(parent_obj, OBJ_F_TYPE) == OBJ_TYPE_CONTAINER ? 96 : 12;
 
+    if (stackable_is_item(item_obj)
+        && stackable_find_merge_target(parent_obj, item_obj) != OBJ_HANDLE_NULL) {
+        return true;
+    }
+
     if (sub_462410(item_obj, NULL) != -1) {
         existing_item_obj = item_find_first_matching_prototype(parent_obj, item_obj);
         if (existing_item_obj != OBJ_HANDLE_NULL
@@ -3659,8 +3704,10 @@ int item_check_insert(int64_t item_obj, int64_t parent_obj, int* inventory_locat
         }
     }
 
-    if (sub_462410(item_obj, NULL) != -1
-        && item_find_first_matching_prototype(parent_obj, item_obj) != OBJ_HANDLE_NULL) {
+    if ((stackable_is_item(item_obj)
+            && stackable_find_merge_target(parent_obj, item_obj) != OBJ_HANDLE_NULL)
+        || (sub_462410(item_obj, NULL) != -1
+            && item_find_first_matching_prototype(parent_obj, item_obj) != OBJ_HANDLE_NULL)) {
         inventory_location = 0;
     } else {
         if (inventory_location == -1) {
@@ -3699,6 +3746,10 @@ void item_insert(int64_t item_obj, int64_t parent_obj, int inventory_location)
 
     parent_obj_type = obj_field_int32_get(parent_obj, OBJ_F_TYPE);
     item_obj_type = obj_field_int32_get(item_obj, OBJ_F_TYPE);
+
+    if (stackable_is_item(item_obj) && inventory_location >= 0 && inventory_location < 1000) {
+        stackable_hotkey_reset();
+    }
 
     if (parent_obj_type == OBJ_TYPE_CONTAINER) {
         inventory_num_fld = OBJ_F_CONTAINER_INVENTORY_NUM;
@@ -3775,6 +3826,11 @@ void item_insert(int64_t item_obj, int64_t parent_obj, int inventory_location)
     if (parent_obj_type != OBJ_TYPE_CONTAINER
         && item_obj_type == OBJ_TYPE_KEY) {
         sub_466A00(parent_obj, item_obj);
+    }
+
+    if (!stackable_merge_is_suppressed()
+        && inventory_location >= 0 && inventory_location < 1000) {
+        stackable_merge(parent_obj, item_obj);
     }
 }
 

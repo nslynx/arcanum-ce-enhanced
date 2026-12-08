@@ -29,6 +29,7 @@
 #include "game/scroll.h"
 #include "game/sector.h"
 #include "game/sfx.h"
+#include "game/stackables.h"
 #include "game/stat.h"
 #include "game/tb.h"
 #include "game/tf.h"
@@ -73,6 +74,7 @@ static int sub_43D630(int64_t obj);
 static int object_calc_traversal_cost_func(int64_t obj, int64_t loc, int rot, int orig_rot, unsigned int flags, int64_t* block_obj_ptr, int* block_obj_type_ptr, bool* is_window_ptr);
 static void object_list_vicinity_loc(int64_t loc, unsigned int flags, ObjectList* objects);
 static bool object_create_func(int64_t proto_obj, int64_t loc, int64_t* obj_ptr, ObjectID oid);
+bool object_script_execute_once(int64_t triggerer_obj, int64_t attachee_obj, int64_t extra_obj, int attachment_point, int line);
 static bool object_duplicate_func(int64_t proto_obj, int64_t loc, ObjectID* oids, int64_t* obj_ptr);
 static bool sub_442260(int64_t obj, int64_t loc);
 static void sub_4423E0(int64_t obj, int offset_x, int offset_y);
@@ -1340,6 +1342,7 @@ void object_destroy(int64_t obj)
     flags = obj_field_int32_get(obj, OBJ_F_FLAGS);
     flags |= OF_DESTROYED;
     obj_field_int32_set(obj, OBJ_F_FLAGS, flags);
+    stackable_hotkey_refill_if_pending(obj);
 }
 
 // 0x43CEA0
@@ -3864,6 +3867,25 @@ void object_pickup(int64_t item_obj, int64_t parent_obj)
 
 // 0x441980
 bool object_script_execute(int64_t triggerer_obj, int64_t attachee_obj, int64_t extra_obj, int attachment_point, int line)
+{
+    if (stackable_is_tech_book(attachee_obj)
+        && (attachment_point == SAP_INSERT_ITEM || attachment_point == SAP_REMOVE_ITEM)) {
+        if (stackable_tech_book_scripts_are_suppressed()) {
+            return true;
+        }
+
+        bool result = true;
+        int quantity = stackable_quantity_get(attachee_obj);
+        for (int index = 0; index < quantity; index++) {
+            result = object_script_execute_once(triggerer_obj, attachee_obj, extra_obj, attachment_point, line);
+        }
+        return result;
+    }
+
+    return object_script_execute_once(triggerer_obj, attachee_obj, extra_obj, attachment_point, line);
+}
+
+bool object_script_execute_once(int64_t triggerer_obj, int64_t attachee_obj, int64_t extra_obj, int attachment_point, int line)
 {
     Script scr;
     Script scr_before;

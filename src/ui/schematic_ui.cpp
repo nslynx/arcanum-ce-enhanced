@@ -11,6 +11,7 @@
 #include "game/player.h"
 #include "game/proto.h"
 #include "game/snd.h"
+#include "game/stackables.h"
 #include "game/tech.h"
 #include "ui/intgame.h"
 #include "ui/tb_ui.h"
@@ -1472,7 +1473,7 @@ bool schematic_ui_process(int schematic, int64_t primary_obj, int64_t secondary_
             obj_field_int32_get(ingridient1_obj, OBJ_F_AMMO_QUANTITY),
             ingridient1_obj);
     } else {
-        object_destroy(ingridient1_obj);
+        stackable_consume_one(ingridient1_obj);
     }
 
     // Consume component 2 item.
@@ -1483,7 +1484,7 @@ bool schematic_ui_process(int schematic, int64_t primary_obj, int64_t secondary_
             obj_field_int32_get(ingridient2_obj, OBJ_F_AMMO_QUANTITY),
             ingridient2_obj);
     } else {
-        object_destroy(ingridient2_obj);
+        stackable_consume_one(ingridient2_obj);
     }
 
     // Create final product items.

@@ -300,7 +300,7 @@ void end_game(void)
 // 0x57CDF0
 void sub_57CDF0(int a1)
 {
-    sub_57EF90(a1);
+    hotkey_ui_preserve_on_use(a1);
 }
 
 // 0x57CE00

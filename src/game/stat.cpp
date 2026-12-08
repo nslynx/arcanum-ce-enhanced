@@ -18,6 +18,7 @@
 #include "game/sector.h"
 #include "game/skill.h"
 #include "game/spell.h"
+#include "game/stackables.h"
 #include "game/tech.h"
 #include "game/tile.h"
 #include "game/timeevent.h"
@@ -34,6 +35,7 @@ enum PoisonEventType {
 
 static bool poison_timeevent_check(TimeEvent* timeevent);
 static bool poison_timeevent_schedule(int64_t obj, int poison, bool recovery);
+static int stat_base_set_internal(int64_t obj, int stat, int value);
 
 /**
  * Minimum values for each stat.
@@ -622,6 +624,19 @@ int stat_base_get(int64_t obj, int stat)
  * 0x4B0980
  */
 int stat_base_set(int64_t obj, int stat, int value)
+{
+    if (obj == OBJ_HANDLE_NULL || stat != STAT_INTELLIGENCE
+        || !obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) {
+        return stat_base_set_internal(obj, stat, value);
+    }
+
+    stackable_tech_book_event(obj, SAP_REMOVE_ITEM);
+    int result = stat_base_set_internal(obj, stat, value);
+    stackable_tech_book_event(obj, SAP_INSERT_ITEM);
+    return result;
+}
+
+static int stat_base_set_internal(int64_t obj, int stat, int value)
 {
     int obj_type;
     int min_value;

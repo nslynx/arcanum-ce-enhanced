@@ -39,4 +39,6 @@ void inven_ui_update(int64_t obj);
 void sub_578B80(int a1);
 bool sub_578EA0(Packet81* pkt);
 int64_t sub_579760(void);
+int64_t inven_ui_custom_quantity_item_get(void);
+void inven_ui_custom_quantity_reset(void);
 
