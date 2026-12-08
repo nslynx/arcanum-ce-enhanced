@@ -336,6 +336,9 @@ bool gamelib_init(GameInitInfo* init_info)
 
     gamelib_mod_loaded = false;
     gamelib_load_data();
+    if (!gamelib_load_enhanced_packages()) {
+        return false;
+    }
 
     if (!init_info->editor) {
         if (enhanced_config_get()->logos) {
