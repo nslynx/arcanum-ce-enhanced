@@ -113,7 +113,7 @@ public:
         , config(std::move(config))
     {
         mve = fs::exists(game_root / "ArcanumA_Language.dat");
-        status = "MVE-Rebalance: пакет будет доступен после предметного сравнения.";
+        status = "Выберите модули и настройки, затем сохраните или запустите игру.";
     }
 
     bool validate()

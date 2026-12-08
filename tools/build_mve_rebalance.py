@@ -7,7 +7,12 @@ import struct
 from pathlib import Path
 
 from arcanum_dat import extract, read_catalog, read_files, write_dat
-from arcanum_pro import load_fields, parse_typed
+from arcanum_pro import (
+    copy_prototype_fields,
+    load_fields,
+    parse_typed,
+    prototype_type_name,
+)
 
 SOURCE_HASHES = {
     "Arcanum.patch7": "534c14058585b250c80bb02f047c68b75618882b197220673a98ca809a191b13",
@@ -53,6 +58,56 @@ MVE_EN_LANGUAGE_ARCHIVES = [
     "GPS_SYSTEM/EngLang/SEM/ArcanumC_ModpackLanguage.dat",
     "GPS_SYSTEM/EngLang/ArcanumA_Language.dat",
 ]
+MVE_RULE_RESOURCES = [
+    r"rules\backgrnd.mes",
+    r"rules\effect.mes",
+    r"rules\gamelevel.mes",
+    r"rules\schematic.mes",
+    r"rules\SpellList.mes",
+    r"rules\xp_level.mes",
+]
+MVE_TEXT_RESOURCES = [
+    r"mes\gameback.mes",
+    r"mes\item_effect.mes",
+    r"mes\spell.mes",
+]
+MVE_BALANCE_FIELDS = {
+    "WEAPON": {
+        "OBJ_F_ITEM_WORTH", "OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY",
+        "OBJ_F_ITEM_MANA_STORE", "OBJ_F_ITEM_SPELL_1", "OBJ_F_ITEM_SPELL_2",
+        "OBJ_F_ITEM_SPELL_3", "OBJ_F_ITEM_SPELL_4", "OBJ_F_ITEM_SPELL_5",
+        "OBJ_F_WEAPON_AMMO_CONSUMPTION", "OBJ_F_WEAPON_AMMO_TYPE",
+        "OBJ_F_WEAPON_BONUS_TO_HIT", "OBJ_F_WEAPON_DAMAGE_LOWER_IDX",
+        "OBJ_F_WEAPON_DAMAGE_UPPER_IDX", "OBJ_F_WEAPON_FLAGS",
+        "OBJ_F_WEAPON_MAGIC_CRIT_HIT_CHANCE", "OBJ_F_WEAPON_MAGIC_DAMAGE_ADJ_IDX",
+        "OBJ_F_WEAPON_MAGIC_MIN_STRENGTH_ADJ", "OBJ_F_WEAPON_MAGIC_SPEED_ADJ",
+        "OBJ_F_WEAPON_MIN_STRENGTH", "OBJ_F_WEAPON_RANGE",
+        "OBJ_F_WEAPON_SPEED_FACTOR",
+    },
+    "ARMOR": {
+        "OBJ_F_ARMOR_AC_ADJ", "OBJ_F_ARMOR_FLAGS", "OBJ_F_ARMOR_MAGIC_AC_ADJ",
+        "OBJ_F_ARMOR_MAGIC_RESISTANCE_ADJ_IDX", "OBJ_F_ARMOR_RESISTANCE_ADJ_IDX",
+        "OBJ_F_ITEM_DISCIPLINE", "OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY",
+        "OBJ_F_ITEM_WEIGHT", "OBJ_F_ITEM_WORTH", "OBJ_F_MATERIAL",
+    },
+    "NPC": {
+        "OBJ_F_CRITTER_BASIC_SKILL_IDX", "OBJ_F_CRITTER_SPELL_TECH_IDX",
+        "OBJ_F_CRITTER_STAT_BASE_IDX", "OBJ_F_CRITTER_TECH_SKILL_IDX",
+        "OBJ_F_CRITTER_FATIGUE_DAMAGE", "OBJ_F_HP_ADJ", "OBJ_F_NPC_DAMAGE_IDX",
+        "OBJ_F_NPC_EXPERIENCE_POOL", "OBJ_F_NPC_EXPERIENCE_WORTH",
+        "OBJ_F_RESISTANCE_IDX",
+    },
+    "PC": {"OBJ_F_CRITTER_STAT_BASE_IDX"},
+    "GENERIC": {
+        "OBJ_F_HP_PTS", "OBJ_F_ITEM_DISCIPLINE", "OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY",
+        "OBJ_F_ITEM_WEIGHT", "OBJ_F_ITEM_WORTH", "OBJ_F_MATERIAL",
+    },
+    "FOOD": {
+        "OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY", "OBJ_F_ITEM_SPELL_1",
+        "OBJ_F_ITEM_SPELL_MANA_STORE", "OBJ_F_MATERIAL",
+    },
+    "AMMO": {"OBJ_F_ITEM_DISCIPLINE"},
+}
 
 
 def sha256(data):
@@ -210,28 +265,47 @@ def upsert_mes_entries(data, entries):
     return data
 
 
-def build_grenade_gog(game_root, text_language, translation_overlay=None):
-    files = {}
-    schematic = read_first(game_root, r"rules\schematic.mes", GOG_ARCHIVES)
+def build_grenade_gog(game_root, text_language, translation_overlay=None, shared_base=None):
+    files = dict(shared_base) if shared_base is not None else {}
+
+    def resource(path):
+        if shared_base is not None and path in shared_base:
+            return shared_base[path]
+        return read_first(game_root, path, GOG_ARCHIVES)
+
+    def prototype(file_number):
+        if shared_base is not None:
+            matches = [
+                (name, blob) for name, blob in shared_base.items()
+                if name.lower().startswith("proto\\") and prototype_number(name) == file_number
+            ]
+            if len(matches) > 1:
+                raise ValueError(f"Multiple shared prototypes for {file_number}")
+            if matches:
+                return matches[0][1], matches[0][0]
+        return read_prototype(game_root, file_number)
+
+    schematic = resource(r"rules\schematic.mes")
     for schematic_id, (old, new) in OUTPUT_VALUES.items():
         old_entry = f"{{{schematic_id + 6}}}{{{old}}}".encode("ascii")
         new_entry = f"{{{schematic_id + 6}}}{{{new}}}".encode("ascii")
         schematic = replace_once(schematic, old_entry, new_entry)
     files[r"rules\schematic.mes"] = schematic
 
-    spell_list = read_first(game_root, r"rules\SpellList.mes", GOG_ARCHIVES)
-    for start, end, old, new in (
-        (b"{11305}", b"{11306}", b"Dmg: 10-100", b"Dmg: 10-20"),
-        (b"{12955}", b"{12956}", b"Dmg: 5-30", b"Dmg: 30-60"),
-        (b"{12956}", b"{12957}", b"Dmg: 1-5", b"Dmg: 10-25"),
-        (b"{13055}", b"{13056}", b"Dmg: 25-50", b"Dmg: 70-120"),
+    spell_list = resource(r"rules\SpellList.mes")
+    for start, end, old_values, new in (
+        (b"{11305}", b"{11306}", (b"Dmg: 10-100",), b"Dmg: 10-20"),
+        (b"{12955}", b"{12956}", (b"Dmg: 5-30",), b"Dmg: 30-60"),
+        (b"{12956}", b"{12957}", (b"Dmg: 1-5",), b"Dmg: 10-25"),
+        (b"{13055}", b"{13056}", (b"Dmg: 25-50", b"Dmg: 30-100"), b"Dmg: 70-120"),
     ):
         begin = spell_list.index(start)
         finish = spell_list.index(end, begin + len(start))
         block = spell_list[begin:finish]
-        if block.count(old) != 1:
+        matching_old = [old for old in old_values if block.count(old) == 1]
+        if len(matching_old) != 1:
             raise ValueError(f"Unexpected spell damage in {start!r}")
-        block = block.replace(old, new)
+        block = block.replace(matching_old[0], new)
         spell_list = spell_list[:begin] + block + spell_list[finish:]
     for start, end in ((b"{13005}", b"{13006}"), (b"{13010}", b"{13011}")):
         begin = spell_list.index(start)
@@ -243,8 +317,8 @@ def build_grenade_gog(game_root, text_language, translation_overlay=None):
         spell_list = spell_list[:begin] + block + spell_list[finish:]
     files[r"rules\SpellList.mes"] = spell_list
 
-    item_effect = read_first(game_root, r"mes\item_effect.mes", GOG_ARCHIVES)
-    if translation_overlay is not None and r"mes\item_effect.mes" in translation_overlay:
+    item_effect = resource(r"mes\item_effect.mes")
+    if shared_base is None and translation_overlay is not None and r"mes\item_effect.mes" in translation_overlay:
         item_effect = translation_overlay[r"mes\item_effect.mes"]
     if text_language == "en":
         effect_entries = [
@@ -264,7 +338,7 @@ def build_grenade_gog(game_root, text_language, translation_overlay=None):
 
     fields = load_fields()
     for file_number, description, old_weight, new_weight, name in WEIGHTS:
-        data, path = read_prototype(game_root, file_number)
+        data, path = prototype(file_number)
         object_type, values, positions = parse_typed(data, fields, "GENERIC")
         if object_type != 14 or values[23] != description or values[89] != old_weight:
             raise ValueError(f"Unexpected GOG prototype baseline: {name}")
@@ -378,13 +452,131 @@ def build_tech_package(base_root, base_archives, text_root, text_archives, accep
     return files
 
 
-def validate_package(files, expected_count, tech_enabled, language):
-    if len(files) != expected_count:
+def prototype_number(path):
+    name = path.replace("\\", "/").rsplit("/", 1)[-1]
+    return int(name[:6])
+
+
+def load_mve_prototypes(game_root, english):
+    language_archive = MVE_EN_LANGUAGE_ARCHIVES[1] if english else MVE_LANGUAGE_ARCHIVES[1]
+    archives = ["ArcanumA_Rules.dat", language_archive, "ArcanumC_ModpackCommon.dat"]
+    prototypes = {}
+    for archive in archives:
+        data, entries = read_catalog(game_root / archive)
+        for entry in entries:
+            if entry[1] == 1024 or not entry[0].lower().endswith(".pro"):
+                continue
+            prototypes[prototype_number(entry[0])] = (entry[0], extract(data, entry))
+    return prototypes
+
+
+def load_gog_prototypes(gog_root):
+    prototypes = {}
+    for path in sorted((gog_root / "data" / "proto").glob("*.pro")):
+        prototypes[prototype_number(path.name)] = ("proto\\" + path.name, path.read_bytes())
+    if not prototypes:
+        raise ValueError("GOG data/proto baseline is empty")
+    return prototypes
+
+
+def retain_mes_ids(data, allowed_ids):
+    pattern = re.compile(rb"(?m)^\{(\d+)\}\{[^\r\n]*\}[^\r\n]*(?:\r?\n|$)")
+    present = {int(value) for value in re.findall(rb"(?m)^\{(\d+)\}", data)}
+    if not allowed_ids <= present:
+        raise ValueError(f"MES baseline entries are missing: {sorted(allowed_ids - present)[:10]}")
+    removed = []
+    def replace(match):
+        number = int(match.group(1))
+        if number in allowed_ids:
+            return match.group(0)
+        removed.append(number)
+        return b""
+    return pattern.sub(replace, data), removed
+
+
+def build_mve_balance_gog(mve_root, gog_root, text_language, translation_overlay=None):
+    english = text_language == "en"
+    mve_prototypes = load_mve_prototypes(mve_root, english)
+    gog_prototypes = load_gog_prototypes(gog_root)
+    fields = load_fields()
+    files = {}
+    prototype_changes = []
+    type_changes = []
+
+    for number in sorted(set(mve_prototypes) & set(gog_prototypes)):
+        mve_path, mve_data = mve_prototypes[number]
+        gog_path, gog_data = gog_prototypes[number]
+        mve_type = prototype_type_name(mve_data)
+        gog_type = prototype_type_name(gog_data)
+        if mve_type != gog_type:
+            type_changes.append({"id": number, "gog": gog_type, "mve": mve_type})
+            continue
+        allowed = MVE_BALANCE_FIELDS.get(mve_type)
+        if not allowed:
+            continue
+        modified, changed = copy_prototype_fields(mve_data, gog_data, fields, mve_type, allowed)
+        if not changed:
+            continue
+        files[gog_path] = modified
+        prototype_changes.append({
+            "id": number,
+            "type": mve_type,
+            "path": gog_path,
+            "fields": changed,
+        })
+
+    rules = []
+    schematic_new_entries_excluded = []
+    for name in MVE_RULE_RESOURCES:
+        mve_data = read_first(mve_root, name, MVE_COMMON_ARCHIVES)
+        gog_data = read_first(gog_root, name, GOG_ARCHIVES)
+        if name == r"rules\schematic.mes":
+            gog_ids = {int(value) for value in re.findall(rb"(?m)^\{(\d+)\}", gog_data)}
+            mve_data, schematic_new_entries_excluded = retain_mes_ids(mve_data, gog_ids)
+        if mve_data != gog_data:
+            files[name] = mve_data
+            rules.append(name)
+
+    text_resources = []
+    archives = MVE_EN_LANGUAGE_ARCHIVES if english else MVE_LANGUAGE_ARCHIVES
+    for name in MVE_TEXT_RESOURCES:
+        if translation_overlay is not None and name in translation_overlay:
+            text = translation_overlay[name]
+        else:
+            text = read_first(mve_root, name, archives)
+        if text != read_first(gog_root, name, GOG_ARCHIVES):
+            files[name] = text
+            text_resources.append(name)
+
+    report = {
+        "mode": "Selected balance fields and rules applied to the GOG baseline; MVE-only content is not copied",
+        "prototype_files": len(prototype_changes),
+        "prototype_changes": prototype_changes,
+        "rules": rules,
+        "schematic_new_entries_excluded": schematic_new_entries_excluded,
+        "text_resources": text_resources,
+        "item_effect": r"mes\item_effect.mes" in files,
+        "mve_only_prototypes_excluded": sorted(set(mve_prototypes) - set(gog_prototypes)),
+        "type_changes_excluded": type_changes,
+        "excluded_categories": [
+            "new items, NPCs and other MVE-only content",
+            "dialogues and general translation",
+            "maps, ART, audio and video",
+            "compiled scripts and non-balance prototype fields",
+        ],
+    }
+    return files, report
+
+
+def validate_package(files, expected_count, tech_enabled, grenade_enabled, language):
+    if expected_count is not None and len(files) != expected_count:
         raise ValueError(f"Unexpected package file count: {len(files)} != {expected_count}")
     for name in files:
         lower = name.lower()
         if lower.startswith("dlg\\") or lower.endswith(".dlg"):
             raise ValueError(f"Dialogue data is outside the mod packages: {name}")
+    if not tech_enabled and not grenade_enabled:
+        return
     item_effect = files[r"mes\item_effect.mes"]
     if tech_enabled:
         anchor = "{15214}{D:50-150" if language == "en" else "{15214}{УР:50-150"
@@ -424,38 +616,89 @@ def build(game_root, output_dir):
     if overlap != {name.lower() for name in EXPECTED_OVERLAP}:
         raise ValueError(f"Unexpected patch7/patch8 overlap: {sorted(overlap)}")
 
+    for relative in sorted(set(
+        MVE_COMMON_ARCHIVES + MVE_LANGUAGE_ARCHIVES + MVE_EN_LANGUAGE_ARCHIVES
+    )):
+        path = game_root / relative
+        sources.append({
+            "name": path.relative_to(game_root.parent).as_posix(),
+            "sha256": sha256(path.read_bytes()),
+        })
+    prototype_paths = sorted((gog_root / "data" / "proto").glob("*.pro"))
+    prototype_digest = hashlib.sha256()
+    for path in prototype_paths:
+        raw = path.read_bytes()
+        prototype_digest.update(path.name.encode("ascii") + b"\0" + struct.pack("<I", len(raw)) + raw)
+    sources.append({
+        "name": "Arcanum GOG/data/proto",
+        "file_count": len(prototype_paths),
+        "hash_kind": "SHA-256 of sorted name, length and content records",
+        "sha256": prototype_digest.hexdigest(),
+    })
+
     translation_path = Path(__file__).resolve().parents[1] / "out" / "mve-languages" / "mve-ru-gog.dat"
     translation_overlay = read_files(translation_path)
+    mve_gog_en, mve_report_en = build_mve_balance_gog(game_root, gog_root, "en")
+    mve_gog_ru, mve_report_ru = build_mve_balance_gog(
+        game_root, gog_root, "ru", translation_overlay
+    )
+
     grenade_mve_en = build_grenade_mve_english(game_root, grenade_ru)
     grenade_gog_en = build_grenade_gog(gog_root, "en")
     grenade_gog_ru = build_grenade_gog(gog_root, "ru", translation_overlay)
+    grenade_mve_gog_en = build_grenade_gog(gog_root, "en", shared_base=mve_gog_en)
+    grenade_mve_gog_ru = build_grenade_gog(
+        gog_root, "ru", translation_overlay, shared_base=mve_gog_ru
+    )
 
     profiles = [
-        ("mve-ru", game_root, MVE_COMMON_ARCHIVES, game_root, MVE_LANGUAGE_ARCHIVES, "ru", grenade_ru, None),
-        ("mve-en", game_root, MVE_COMMON_ARCHIVES, game_root, MVE_EN_LANGUAGE_ARCHIVES, "en", grenade_mve_en, None),
-        ("gog-en", gog_root, GOG_ARCHIVES, gog_root, GOG_ARCHIVES, "en", grenade_gog_en, None),
-        ("gog-ru", gog_root, GOG_ARCHIVES, gog_root, GOG_ARCHIVES, "ru", grenade_gog_ru, translation_overlay),
+        ("mve-ru", game_root, MVE_COMMON_ARCHIVES, game_root, MVE_LANGUAGE_ARCHIVES,
+         "ru", {}, grenade_ru, grenade_ru, None),
+        ("mve-en", game_root, MVE_COMMON_ARCHIVES, game_root, MVE_EN_LANGUAGE_ARCHIVES,
+         "en", {}, grenade_mve_en, grenade_mve_en, None),
+        ("gog-en", gog_root, GOG_ARCHIVES, gog_root, GOG_ARCHIVES,
+         "en", mve_gog_en, grenade_gog_en, grenade_mve_gog_en, None),
+        ("gog-ru", gog_root, GOG_ARCHIVES, gog_root, GOG_ARCHIVES,
+         "ru", mve_gog_ru, grenade_gog_ru, grenade_mve_gog_ru, translation_overlay),
     ]
     packages_by_language = {}
-    for name, base_root, base_archives, text_root, text_archives, text_language, grenade, overlay in profiles:
-        packages_by_language[name] = {
-            GRENADE_MASK: grenade,
-            TECH_MASK: build_tech_package(
-                base_root, base_archives, text_root, text_archives,
-                accepted_tech, text_language, translation_overlay=overlay,
-            ),
-            GRENADE_MASK | TECH_MASK: build_tech_package(
-                base_root, base_archives, text_root, text_archives,
-                accepted_tech, text_language, grenade, overlay,
-            ),
-        }
+    for profile in profiles:
+        (name, base_root, base_archives, text_root, text_archives, text_language,
+         mve_base, grenade, grenade_with_mve, overlay) = profile
+        packages = {}
+        for mask in range(1, 8):
+            if mask & GRENADE_MASK:
+                shared = grenade_with_mve if mask & MVE_MASK else grenade
+                if mask & TECH_MASK:
+                    files = build_tech_package(
+                        base_root, base_archives, text_root, text_archives,
+                        accepted_tech, text_language, shared, overlay,
+                    )
+                else:
+                    files = shared
+            elif mask & TECH_MASK:
+                shared = mve_base if mask & MVE_MASK and mve_base else None
+                files = build_tech_package(
+                    base_root, base_archives, text_root, text_archives,
+                    accepted_tech, text_language, shared, overlay,
+                )
+            else:
+                files = dict(mve_base)
+            packages[mask] = files
+        packages_by_language[name] = packages
 
     outputs = {}
+    expected_mve_counts = {1: 0, 2: 16, 3: 16, 4: 37, 5: 37, 6: 50, 7: 50}
     for language, packages in packages_by_language.items():
         for mask, files in packages.items():
-            expected_count = {GRENADE_MASK: 16, TECH_MASK: 37, GRENADE_MASK | TECH_MASK: 50}[mask]
+            expected_count = None
+            if language.startswith("mve-") or not (mask & MVE_MASK):
+                expected_count = expected_mve_counts[mask]
             text_language = "en" if language.endswith("-en") else "ru"
-            validate_package(files, expected_count, (mask & TECH_MASK) != 0, text_language)
+            validate_package(
+                files, expected_count, (mask & TECH_MASK) != 0,
+                (mask & GRENADE_MASK) != 0, text_language,
+            )
             relative = Path("Mods") / language / f"mods-{mask}.dat"
             path = output_dir / relative
             write_dat(path, files)
@@ -467,16 +710,27 @@ def build(game_root, output_dir):
             }
 
     manifest = {
-        "format": 2,
+        "format": 3,
         "target_profiles": ["mve-ru", "mve-en", "gog-en", "gog-ru"],
-        "status": "data-only; native mechanics and MVE-Rebalance comparison are still required",
+        "status": "Working data-only candidate; native Tech mechanics and gameplay acceptance are still required",
         "module_bits": {
             "mve_rebalance": MVE_MASK,
             "grenade_rebalance": GRENADE_MASK,
             "tech_items": TECH_MASK,
         },
-        "available_modules": ["grenade_rebalance", "tech_items"],
-        "pending_modules": ["mve_rebalance"],
+        "available_modules": ["mve_rebalance", "grenade_rebalance", "tech_items"],
+        "available_masks": list(range(1, 8)),
+        "mve_rebalance": {
+            "balance_fields": {
+                name: sorted(values) for name, values in sorted(MVE_BALANCE_FIELDS.items())
+            },
+            "rule_resources": MVE_RULE_RESOURCES,
+            "text_resources": MVE_TEXT_RESOURCES,
+            "gog_en": mve_report_en,
+            "gog_ru": mve_report_ru,
+            "mve_profiles": "No-op layer because the base installation is already MVE",
+            "comparison_report": "out/mve-gog-comparison.json",
+        },
         "requires_native_mechanics": [
             "charged_boomerang_hit",
             "mechanical_boots_speed",
@@ -484,7 +738,9 @@ def build(game_root, output_dir):
         "sources": sources,
         "outputs": outputs,
         "excluded": [
+            "MVE-only items, NPCs and other new content outside Tech Items",
             "dialogue and general translation data",
+            "maps, ART, audio, video and compiled scripts",
             "DLL and machine-code patches",
             "legacy Charged Boomerang script 30331",
         ],
@@ -495,6 +751,10 @@ def build(game_root, output_dir):
         encoding="utf-8",
     )
 
+    print(
+        f"MVE-Rebalance GOG: {len(mve_gog_en)} files, "
+        f"{mve_report_en['prototype_files']} modified prototypes"
+    )
     for name, info in sorted(outputs.items()):
         print(f"{name}: {info['file_count']} files, {info['sha256']}")
     print(f"Manifest: {manifest_path}")
